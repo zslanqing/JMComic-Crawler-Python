@@ -99,6 +99,15 @@ jobs:
                             or getattr(item, "oname", ""))
               if idx - 1 < len(real_ids):
                   pid = real_ids[idx - 1]
+              # API 里章节 id 常等于 album_id + 序号，探测一次确认真实 id 与标题
+              if str(album_id).isdigit():
+                  cand = str(int(album_id) + idx - 1)
+                  try:
+                      photo = client.get_photo_detail(cand)
+                      pid = cand
+                      ptitle = getattr(photo, "title", "") or ptitle
+                  except Exception:  # noqa: BLE001
+                      pass
               chapters.append({"index": idx, "photo_id": pid, "title": ptitle})
 
           meta = {
