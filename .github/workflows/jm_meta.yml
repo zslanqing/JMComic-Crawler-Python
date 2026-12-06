@@ -71,12 +71,14 @@ jobs:
           for idx, photo in enumerate(getattr(album, "episode_list", []) or [], 1):
               chapters.append({
                   "index": idx,
-                  "photo_id": str(getattr(photo, "photo_id", "")),
-                  "title": getattr(photo, "title", ""),
+                  "photo_id": str(getattr(photo, "id", "") or getattr(photo, "photo_id", "")),
+                  "title": (getattr(photo, "title", "")
+                            or getattr(photo, "indextitle", "")
+                            or getattr(photo, "oname", "")),
               })
 
           meta = {
-              "album_id": str(getattr(album, "album_id", album_id)),
+              "album_id": str(getattr(album, "id", album_id)),
               "title": getattr(album, "title", ""),
               "author": getattr(album, "author", ""),
               "tags": list(getattr(album, "tags", []) or []),
