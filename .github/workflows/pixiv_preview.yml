@@ -1,0 +1,142 @@
+name: Pixiv 预览 (dispatch)
+
+on:
+  workflow_dispatch:
+    inputs:
+      TARGET:
+        type: string
+        description: 作品 id 或完整链接
+        required: true
+      LIMIT:
+        type: string
+        default: '3'
+        description: 取前几页缩略
+        required: false
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    env:
+      TARGET: ${{ github.event.inputs.TARGET }}
+      LIMIT: ${{ github.event.inputs.LIMIT }}
+      PIXIV_REFRESH_TOKEN: ${{ secrets.PIXIV_REFRESH_TOKEN }}
+      OUT_DIR: /home/runner/work/pvprev/out
+
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests --upgrade
+
+      - name: 拉取作品信息
+        run: |
+          mkdir -p "$OUT_DIR"
+          python - <<'PY'
+          import json
+          import os
+          import re
+
+          import requests
+
+          CLIENT_ID = "MOBrBDS8blbauoSck0ZfDbtuzpyT"
+          CLIENT_SECRET = "lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj"
+          UA = "PixivIOSApp/5.0.0 (iOS 16.0)"
+          token = os.environ.get("PIXIV_REFRESH_TOKEN", "").strip()
+          target = os.environ["TARGET"].strip()
+          limit = int(os.environ.get("LIMIT") or 3)
+          out_dir = os.environ["OUT_DIR"]
+
+          m = re.search(r"(\d{5,})", target)
+          if not m:
+              raise SystemExit("解析不到作品 id: %s" % target)
+          illust_id = m.group(1)
+          is_novel = "novel" in target.lower()
+
+          s = requests.Session()
+          s.headers.update({"User-Agent": UA})
+
+          r = s.post("https://oauth.secure.pixiv.net/auth/token", data={
+              "client_id": CLIENT_ID,
+              "client_secret": CLIENT_SECRET,
+              "grant_type": "refresh_token",
+              "refresh_token": token,
+              "include_policy": "true",
+          }, timeout=30)
+          r.raise_for_status()
+          access = r.json()["response"]["access_token"]
+          auth = {"Authorization": "Bearer " + access, "User-Agent": UA}
+
+          if is_novel:
+              d = s.get("https://app-api.pixiv.net/v1/novel/detail",
+                        params={"novel_id": illust_id}, headers=auth, timeout=30).json()
+              n = d["novel"]
+              meta = {
+                  "kind": "novel",
+                  "id": str(n["id"]),
+                  "title": n.get("title", ""),
+                  "author": n.get("user", {}).get("name", ""),
+                  "tags": [t.get("name", "") for t in n.get("tags", [])],
+                  "pages": 0,
+                  "text_length": n.get("text_length", 0),
+                  "description": (n.get("description") or "")[:800],
+                  "cover": n.get("image_urls", {}).get("large", ""),
+                  "images": [],
+              }
+              thumbs = [meta["cover"]] if meta["cover"] else []
+          else:
+              d = s.get("https://app-api.pixiv.net/v1/illust/detail",
+                        params={"illust_id": illust_id}, headers=auth, timeout=30).json()
+              i = d["illust"]
+              images = [x["large"] for x in i.get("meta_pages", [])] or \
+                       [i["image_urls"]["large"]]
+              meta = {
+                  "kind": "artwork",
+                  "id": str(i["id"]),
+                  "title": i.get("title", ""),
+                  "author": i.get("user", {}).get("name", ""),
+                  "tags": [t.get("name", "") for t in i.get("tags", [])][:15],
+                  "pages": i.get("page_count", 0),
+                  "text_length": 0,
+                  "description": "",
+                  "cover": images[0],
+                  "images": images[:limit],
+              }
+              thumbs = images[:limit]
+
+          saved = []
+          for idx, url in enumerate(thumbs, 1):
+              try:
+                  r = s.get(url, headers={"Referer": "https://www.pixiv.net/"}, timeout=60)
+                  r.raise_for_status()
+                  name = "p%02d.jpg" % idx
+                  with open(os.path.join(out_dir, name), "wb") as f:
+                      f.write(r.content)
+                  saved.append(name)
+                  print("已保存", name, len(r.content))
+              except Exception as exc:  # noqa: BLE001
+                  print("下载失败:", url[:80], repr(exc)[:120])
+
+          meta["saved"] = saved
+          with open(os.path.join(out_dir, "preview.json"), "w", encoding="utf-8") as f:
+              json.dump(meta, f, ensure_ascii=False, indent=2)
+          print(json.dumps({k: meta[k] for k in ("kind", "id", "title", "author", "pages")},
+                           ensure_ascii=False))
+          PY
+
+      - name: 压缩
+        run: |
+          cd "$OUT_DIR"
+          tar -zcf /tmp/preview.tar.gz ./
+          ls -lh /tmp/preview.tar.gz
+
+      - name: 上传结果
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixiv-preview
+          path: /tmp/preview.tar.gz
+          retention-days: 7
