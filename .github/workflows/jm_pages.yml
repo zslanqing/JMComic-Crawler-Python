@@ -1,0 +1,126 @@
+name: JM 章节页预览 (dispatch)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ALBUM_ID:
+        type: string
+        description: 本子 id
+        required: true
+      PHOTO_ID:
+        type: string
+        description: 章节 id
+        required: true
+      LIMIT:
+        type: string
+        default: '6'
+        description: 取前几页
+        required: false
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    env:
+      ALBUM_ID: ${{ github.event.inputs.ALBUM_ID }}
+      PHOTO_ID: ${{ github.event.inputs.PHOTO_ID }}
+      LIMIT: ${{ github.event.inputs.LIMIT }}
+      OUT_DIR: /home/runner/work/jmpages/out
+
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install jmcomic pillow --upgrade
+
+      - name: 抓取前几页
+        run: |
+          mkdir -p "$OUT_DIR"
+          python - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          from jmcomic import JmOption
+
+          album_id = os.environ["ALBUM_ID"].strip()
+          photo_id = os.environ["PHOTO_ID"].strip()
+          limit = int(os.environ.get("LIMIT") or 6)
+          out_dir = os.environ["OUT_DIR"]
+
+          option = JmOption.default()
+          option.client.impl = "api"
+          client = option.new_jm_client()
+
+          photo = client.get_photo_detail(photo_id)
+          print("章节:", getattr(photo, "title", ""), "| id:", photo_id)
+
+          images = []
+          for strategy in ("iter", "create", "images_attr"):
+              try:
+                  if strategy == "iter":
+                      images = list(iter(photo))
+                  elif strategy == "create":
+                      images = list(photo.create_image_detail())
+                  else:
+                      images = list(getattr(photo, "images", []) or [])
+              except Exception as exc:  # noqa: BLE001
+                  print("策略 %s 失败: %r" % (strategy, exc))
+              if images:
+                  print("策略 %s 得到 %d 张" % (strategy, len(images)))
+                  break
+
+          if not images:
+              raise SystemExit("拿不到图片列表")
+
+          saved = []
+          for idx, img in enumerate(images[:limit], 1):
+              url = getattr(img, "download_url", None)
+              if not url:
+                  try:
+                      url = client.get_jm_image(img)
+                  except Exception as exc:  # noqa: BLE001
+                      print("取图失败:", repr(exc))
+                      continue
+              name = "p%02d.jpg" % idx
+              req = urllib.request.Request(url, headers={
+                  "User-Agent": "Mozilla/5.0",
+                  "Referer": "https://18comic.vip/",
+              })
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as r, \
+                          open(os.path.join(out_dir, name), "wb") as f:
+                      f.write(r.read())
+                  saved.append(name)
+                  print("已保存", name)
+              except Exception as exc:  # noqa: BLE001
+                  print("下载失败", name, repr(exc))
+
+          meta = {
+              "album_id": album_id,
+              "photo_id": photo_id,
+              "title": getattr(photo, "title", ""),
+              "total": len(images),
+              "saved": saved,
+          }
+          with open(os.path.join(out_dir, "pages.json"), "w", encoding="utf-8") as f:
+              json.dump(meta, f, ensure_ascii=False, indent=2)
+          print(json.dumps(meta, ensure_ascii=False))
+          PY
+
+      - name: 压缩
+        run: |
+          cd "$OUT_DIR"
+          tar -zcf /tmp/pages.tar.gz ./
+          ls -lh /tmp/pages.tar.gz
+
+      - name: 上传结果
+        uses: actions/upload-artifact@v4
+        with:
+          name: jm-pages
+          path: /tmp/pages.tar.gz
+          retention-days: 7
