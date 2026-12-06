@@ -67,26 +67,18 @@ jobs:
               print("全部失败：", repr(last_err))
               sys.exit(1)
 
-          # 调试：打印第一个章节对象的结构
-          try:
-              first = (getattr(album, "episode_list", []) or [None])[0]
-              if first is not None:
-                  print("DEBUG type:", type(first))
-                  print("DEBUG repr:", repr(first)[:500])
-                  print("DEBUG album keys:", list(getattr(album, "__dict__", {}).keys()))
-                  print("DEBUG album id/title:", getattr(album, "id", None), getattr(album, "title", None))
-          except Exception as exc:  # noqa: BLE001
-              print("DEBUG 失败:", repr(exc))
-
           chapters = []
-          for idx, photo in enumerate(getattr(album, "episode_list", []) or [], 1):
-              chapters.append({
-                  "index": idx,
-                  "photo_id": str(getattr(photo, "id", "") or getattr(photo, "photo_id", "")),
-                  "title": (getattr(photo, "title", "")
-                            or getattr(photo, "indextitle", "")
-                            or getattr(photo, "oname", "")),
-              })
+          for idx, item in enumerate(getattr(album, "episode_list", []) or [], 1):
+              # jmcomic 的 episode_list 元素是 (album_id, photo_id, title) 三元组
+              if isinstance(item, (tuple, list)):
+                  pid = str(item[1]) if len(item) > 1 else ""
+                  ptitle = str(item[2]) if len(item) > 2 else ""
+              else:
+                  pid = str(getattr(item, "id", "") or getattr(item, "photo_id", ""))
+                  ptitle = (getattr(item, "title", "")
+                            or getattr(item, "indextitle", "")
+                            or getattr(item, "oname", ""))
+              chapters.append({"index": idx, "photo_id": pid, "title": ptitle})
 
           meta = {
               "album_id": str(getattr(album, "id", album_id)),
