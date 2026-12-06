@@ -38,7 +38,7 @@ jobs:
       - name: Install gallery-dl
         run: |
           python -m pip install --upgrade pip
-          pip install "gallery-dl==1.24.0"
+          pip install --upgrade gallery-dl
 
       - name: 写入登录信息
         run: |
@@ -47,8 +47,7 @@ jobs:
             printf '%s\n' "$PIXIV_COOKIES" > cfg/cookies.txt
             echo "使用 PIXIV_COOKIES"
           elif [ -n "$PIXIV_REFRESH_TOKEN" ]; then
-            printf '# Netscape HTTP Cookie File\n.pixiv.net\tTRUE\t/\tTRUE\t0\tPHPSESSID\t%s\n' "$PIXIV_REFRESH_TOKEN" > cfg/cookies.txt
-            echo "使用 PIXIV_REFRESH_TOKEN"
+            echo "使用 PIXIV_REFRESH_TOKEN（refresh token 模式）"
           else
             echo "没有配置 cookies，只尝试公开作品"
           fi
@@ -75,6 +74,10 @@ jobs:
           mkdir -p "$OUT_DIR"
           ARGS=""
           if [ -f cfg/cookies.txt ]; then ARGS="--cookies cfg/cookies.txt"; fi
+          if [ -n "$PIXIV_REFRESH_TOKEN" ]; then
+            ARGS="$ARGS -o pixiv.refresh-token=$PIXIV_REFRESH_TOKEN"
+            echo "使用 refresh_token 登录"
+          fi
           IFS=',' read -ra ARR <<< "$PIXIV_TARGETS"
           for t in "${ARR[@]}"; do
             t="$(echo "$t" | xargs)"
