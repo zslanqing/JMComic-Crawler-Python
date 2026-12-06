@@ -38,7 +38,7 @@ jobs:
       - name: Install gallery-dl
         run: |
           python -m pip install --upgrade pip
-          pip install gallery-dl
+          pip install "gallery-dl==1.26.9"
 
       - name: 写入登录信息
         run: |
