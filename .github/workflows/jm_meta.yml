@@ -1,0 +1,121 @@
+name: JM 预览元数据 (dispatch)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ALBUM_ID:
+        type: string
+        description: 本子 id
+        required: true
+      CLIENT_IMPL:
+        type: string
+        default: api
+        description: api 或 html
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    env:
+      ALBUM_ID: ${{ github.event.inputs.ALBUM_ID }}
+      CLIENT_IMPL: ${{ github.event.inputs.CLIENT_IMPL }}
+      OUT_DIR: /home/runner/work/jmmeta/out
+
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install jmcomic
+        run: |
+          python -m pip install --upgrade pip
+          pip install jmcomic --upgrade
+
+      - name: 拉取元数据
+        run: |
+          mkdir -p "$OUT_DIR"
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.request
+
+          album_id = os.environ["ALBUM_ID"].strip()
+          impl = (os.environ.get("CLIENT_IMPL") or "api").strip() or "api"
+          out_dir = os.environ["OUT_DIR"]
+
+          def build_option(impl_name):
+              from jmcomic import JmOption
+              option = JmOption.default()
+              option.client.impl = impl_name
+              return option
+
+          album = None
+          last_err = None
+          for impl_name in (impl, "html", "api"):
+              try:
+                  option = build_option(impl_name)
+                  client = option.new_jm_client()
+                  album = client.get_album_detail(album_id)
+                  print("使用 client:", impl_name)
+                  break
+              except Exception as exc:  # noqa: BLE001
+                  last_err = exc
+                  print("client %s 失败: %r" % (impl_name, exc))
+
+          if album is None:
+              print("全部失败：", repr(last_err))
+              sys.exit(1)
+
+          chapters = []
+          for idx, photo in enumerate(getattr(album, "episode_list", []) or [], 1):
+              chapters.append({
+                  "index": idx,
+                  "photo_id": str(getattr(photo, "photo_id", "")),
+                  "title": getattr(photo, "title", ""),
+              })
+
+          meta = {
+              "album_id": str(getattr(album, "album_id", album_id)),
+              "title": getattr(album, "title", ""),
+              "author": getattr(album, "author", ""),
+              "tags": list(getattr(album, "tags", []) or []),
+              "page_count": getattr(album, "page_count", 0),
+              "description": (getattr(album, "description", "") or "")[:2000],
+              "chapters": chapters,
+          }
+          with open(os.path.join(out_dir, "meta.json"), "w", encoding="utf-8") as f:
+              json.dump(meta, f, ensure_ascii=False, indent=2)
+          print(json.dumps({k: meta[k] for k in ("album_id", "title", "author", "page_count")},
+                           ensure_ascii=False))
+
+          # 封面：取第一章第一张图当预览
+          try:
+              if chapters:
+                  photo_id = chapters[0]["photo_id"]
+                  photo = client.get_photo_detail(photo_id, album_id=meta["album_id"])
+                  url = photo[0].download_url if hasattr(photo[0], "download_url") else None
+                  if not url:
+                      url = photo[0].img_url
+                  req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0",
+                                                             "Referer": "https://18comic.vip/"})
+                  with urllib.request.urlopen(req, timeout=60) as r, \
+                          open(os.path.join(out_dir, "cover.jpg"), "wb") as f:
+                      f.write(r.read())
+                  print("封面已保存")
+          except Exception as exc:  # noqa: BLE001
+              print("封面获取失败:", repr(exc))
+          PY
+
+      - name: 压缩
+        run: |
+          cd "$OUT_DIR"
+          tar -zcf meta.tar.gz ./
+          ls -lh
+
+      - name: 上传结果
+        uses: actions/upload-artifact@v4
+        with:
+          name: jm-meta
+          path: ${{ env.OUT_DIR }}/meta.tar.gz
+          retention-days: 7
