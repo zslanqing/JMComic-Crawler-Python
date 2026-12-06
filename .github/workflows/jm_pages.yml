@@ -58,13 +58,25 @@ jobs:
 
           # 先确认客户端能定位到章节：不同版本 API 参数不同
           photo = None
-          for kwargs in ({"fetch_album": False}, {}):
-              try:
-                  photo = client.get_photo_detail(photo_id, **kwargs)
-                  print("get_photo_detail 成功:", kwargs)
+          candidates = [photo_id]
+          base = int(album_id) if str(album_id).isdigit() else None
+          if base is not None:
+              candidates += [str(base), str(base + 1), str(base + 2), str(base + 3)]
+          seen = set()
+          for cand in candidates:
+              if cand in seen:
+                  continue
+              seen.add(cand)
+              for kwargs in ({}, {"fetch_album": False}):
+                  try:
+                      photo = client.get_photo_detail(cand, **kwargs)
+                      print("get_photo_detail 成功: id=%s %s" % (cand, kwargs))
+                      photo_id = cand
+                      break
+                  except Exception as exc:  # noqa: BLE001
+                      print("get_photo_detail 失败 id=%s %s: %s" % (cand, kwargs, repr(exc)[:120]))
+              if photo is not None:
                   break
-              except Exception as exc:  # noqa: BLE001
-                  print("get_photo_detail 失败", kwargs, repr(exc)[:200])
 
           # 兜底：从 HTML 页面解析真实章节 id 与图片地址
           if photo is None:
