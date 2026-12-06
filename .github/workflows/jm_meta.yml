@@ -94,12 +94,12 @@ jobs:
       - name: 压缩
         run: |
           cd "$OUT_DIR"
-          tar -zcf "$HOME/meta.tar.gz" ./
-          ls -lh "$HOME/meta.tar.gz"
+          tar -zcf /tmp/meta.tar.gz ./
+          ls -lh /tmp/meta.tar.gz
 
       - name: 上传结果
         uses: actions/upload-artifact@v4
         with:
           name: jm-meta
-          path: ${{ env.HOME }}/meta.tar.gz
+          path: /tmp/meta.tar.gz
           retention-days: 7
