@@ -1,0 +1,113 @@
+name: 下载 Pixiv 作品 (dispatch)
+
+on:
+  workflow_dispatch:
+    inputs:
+      PIXIV_TARGETS:
+        type: string
+        description: '作品 id 或链接，多个用英文逗号分隔，例如 123456789,https://www.pixiv.net/artworks/987654321'
+        required: true
+      ZIP_NAME:
+        type: string
+        default: pixiv.tar.gz
+        description: 压缩文件名称
+        required: false
+      UPLOAD_NAME:
+        type: string
+        default: Click me to download
+        description: 上传文件名称
+        required: false
+
+jobs:
+  pixiv:
+    runs-on: ubuntu-latest
+    env:
+      PIXIV_TARGETS: ${{ github.event.inputs.PIXIV_TARGETS }}
+      ZIP_NAME: ${{ github.event.inputs.ZIP_NAME }}
+      UPLOAD_NAME: ${{ github.event.inputs.UPLOAD_NAME }}
+      PIXIV_COOKIES: ${{ secrets.PIXIV_COOKIES }}
+      PIXIV_REFRESH_TOKEN: ${{ secrets.PIXIV_REFRESH_TOKEN }}
+      OUT_DIR: /home/runner/work/pixiv/out
+
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install gallery-dl
+        run: |
+          python -m pip install --upgrade pip
+          pip install gallery-dl
+
+      - name: 写入登录信息
+        run: |
+          mkdir -p cfg
+          if [ -n "$PIXIV_COOKIES" ]; then
+            printf '%s\n' "$PIXIV_COOKIES" > cfg/cookies.txt
+            echo "使用 PIXIV_COOKIES"
+          elif [ -n "$PIXIV_REFRESH_TOKEN" ]; then
+            printf '# Netscape HTTP Cookie File\n.pixiv.net\tTRUE\t/\tTRUE\t0\tPHPSESSID\t%s\n' "$PIXIV_REFRESH_TOKEN" > cfg/cookies.txt
+            echo "使用 PIXIV_REFRESH_TOKEN"
+          else
+            echo "没有配置 cookies，只尝试公开作品"
+          fi
+
+      - name: 配置 gallery-dl
+        run: |
+          cat > cfg/config.json <<'JSON'
+          {
+            "extractor": {
+              "pixiv": {
+                "directory": ["pixiv", "{user[id]}_{user[account]}"],
+                "filename": "{id}_{title}_{num}.{extension}",
+                "include": ["artwork", "manga"],
+                "metadata": true,
+                "ugoira": true,
+                "sleep-request": 1.5
+              }
+            }
+          }
+          JSON
+
+      - name: 下载
+        run: |
+          mkdir -p "$OUT_DIR"
+          ARGS=""
+          if [ -f cfg/cookies.txt ]; then ARGS="--cookies cfg/cookies.txt"; fi
+          IFS=',' read -ra ARR <<< "$PIXIV_TARGETS"
+          for t in "${ARR[@]}"; do
+            t="$(echo "$t" | xargs)"
+            [ -z "$t" ] && continue
+            case "$t" in
+              http*) url="$t" ;;
+              *) url="https://www.pixiv.net/artworks/$t" ;;
+            esac
+            echo "→ $url"
+            gallery-dl $ARGS -c cfg/config.json -D "$OUT_DIR" "$url" || echo "（该目标失败，继续）"
+          done
+          echo "---- 结果 ----"
+          find "$OUT_DIR" -type f | head -50
+
+      - name: 压缩
+        id: compress
+        run: |
+          if [ ! -d "$OUT_DIR" ] || [ -z "$(ls -A "$OUT_DIR")" ]; then
+            echo "has_files=false" >> $GITHUB_OUTPUT
+            echo "没有下载到文件"
+            exit 0
+          fi
+          cd "$OUT_DIR"
+          tar -zcf "../$ZIP_NAME" ./
+          mv "../$ZIP_NAME" .
+          echo "has_files=true" >> $GITHUB_OUTPUT
+          ls -lh "$ZIP_NAME"
+
+      - name: 上传结果
+        if: steps.compress.outputs.has_files == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.UPLOAD_NAME }}
+          path: ${{ env.OUT_DIR }}/${{ env.ZIP_NAME }}
+          if-no-files-found: warn
+          retention-days: 30
