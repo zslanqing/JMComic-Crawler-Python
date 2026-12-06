@@ -71,8 +71,10 @@ jobs:
           try:
               first = (getattr(album, "episode_list", []) or [None])[0]
               if first is not None:
-                  print("DEBUG dict:", getattr(first, "__dict__", {}))
-                  print("DEBUG props:", first.get_properties_dict() if hasattr(first, "get_properties_dict") else "n/a")
+                  print("DEBUG type:", type(first))
+                  print("DEBUG repr:", repr(first)[:500])
+                  print("DEBUG album keys:", list(getattr(album, "__dict__", {}).keys()))
+                  print("DEBUG album id/title:", getattr(album, "id", None), getattr(album, "title", None))
           except Exception as exc:  # noqa: BLE001
               print("DEBUG 失败:", repr(exc))
 
