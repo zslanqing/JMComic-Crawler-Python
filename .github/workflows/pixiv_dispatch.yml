@@ -5,7 +5,7 @@ on:
     inputs:
       PIXIV_TARGETS:
         type: string
-        description: '作品 id 或链接，多个用英文逗号分隔，例如 123456789,https://www.pixiv.net/artworks/987654321'
+        description: 'id 或链接，多个用英文逗号分隔。支持 novel:123 / rank:novel:5 / 画作id / 完整URL'
         required: true
       ZIP_NAME:
         type: string
@@ -49,7 +49,7 @@ jobs:
           elif [ -n "$PIXIV_REFRESH_TOKEN" ]; then
             echo "使用 PIXIV_REFRESH_TOKEN（refresh token 模式）"
           else
-            echo "没有配置 cookies，只尝试公开作品"
+            echo "没有配置登录信息，只尝试公开作品"
           fi
 
       - name: 配置 gallery-dl
@@ -58,16 +58,94 @@ jobs:
           {
             "extractor": {
               "pixiv": {
-                "directory": ["pixiv", "{user[id]}_{user[account]}"],
+                "directory": ["pixiv", "artwork", "{user[id]}_{user[account]}"],
                 "filename": "{id}_{title}_{num}.{extension}",
                 "include": ["artwork", "manga"],
                 "metadata": true,
                 "ugoira": true,
                 "sleep-request": 1.5
+              },
+              "pixiv-novel": {
+                "directory": ["pixiv", "novel", "{user[id]}_{user[account]}"],
+                "filename": "{id}_{title}.{extension}",
+                "metadata": true,
+                "tags": "original",
+                "covers": true,
+                "sleep-request": 1.5
               }
             }
           }
           JSON
+
+      - name: 解析目标
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import urllib.parse
+          import urllib.request
+
+          CLIENT_ID = "MOBrBDS8blbauoSck0ZfDbtuzpyT"
+          CLIENT_SECRET = "lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj"
+          UA = "PixivIOSApp/5.0.0 (iOS 16.0)"
+
+          targets = [t.strip() for t in os.environ.get("PIXIV_TARGETS", "").split(",") if t.strip()]
+          token = os.environ.get("PIXIV_REFRESH_TOKEN", "").strip()
+          _access = None
+
+          def access_token():
+              global _access
+              if _access:
+                  return _access
+              body = urllib.parse.urlencode({
+                  "client_id": CLIENT_ID,
+                  "client_secret": CLIENT_SECRET,
+                  "grant_type": "refresh_token",
+                  "refresh_token": token,
+                  "include_policy": "true",
+              }).encode()
+              req = urllib.request.Request(
+                  "https://oauth.secure.pixiv.net/auth/token", data=body,
+                  headers={"Content-Type": "application/x-www-form-urlencoded",
+                           "User-Agent": UA}, method="POST")
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  _access = json.loads(r.read().decode())["response"]["access_token"]
+              return _access
+
+          def novel_ranking(n):
+              req = urllib.request.Request(
+                  "https://app-api.pixiv.net/v1/novel/ranking?mode=day&per_page=%d" % n,
+                  headers={"Authorization": "Bearer " + access_token(), "User-Agent": UA})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  data = json.loads(r.read().decode())
+              return [str(x["id"]) for x in data.get("novels", [])]
+
+          urls = []
+          for t in targets:
+              low = t.lower()
+              if low.startswith("rank:novel"):
+                  parts = t.split(":")
+                  n = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 10
+                  ids = novel_ranking(n)
+                  print("小说日榜前 %d：%s" % (len(ids), ",".join(ids)))
+                  urls += ["https://www.pixiv.net/novel/show.php?id=" + i for i in ids]
+              elif low.startswith("novel:"):
+                  nid = t.split(":", 1)[1].strip()
+                  urls.append("https://www.pixiv.net/novel/show.php?id=" + nid)
+              elif low.startswith("http"):
+                  urls.append(t)
+              else:
+                  urls.append("https://www.pixiv.net/artworks/" + t)
+
+          urls = list(dict.fromkeys(urls))
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              f.write("PIXIV_URLS<<__EOF__\n")
+              f.write("\n".join(urls))
+              f.write("\n__EOF__\n")
+          print("共 %d 个目标" % len(urls))
+          for u in urls:
+              print("  ", u)
+          PY
 
       - name: 下载
         run: |
@@ -76,21 +154,15 @@ jobs:
           if [ -f cfg/cookies.txt ]; then ARGS="--cookies cfg/cookies.txt"; fi
           if [ -n "$PIXIV_REFRESH_TOKEN" ]; then
             ARGS="$ARGS -o extractor.pixiv.refresh-token=$PIXIV_REFRESH_TOKEN"
-            echo "使用 refresh_token 登录"
+            ARGS="$ARGS -o extractor.pixiv-novel.refresh-token=$PIXIV_REFRESH_TOKEN"
           fi
-          IFS=',' read -ra ARR <<< "$PIXIV_TARGETS"
-          for t in "${ARR[@]}"; do
-            t="$(echo "$t" | xargs)"
-            [ -z "$t" ] && continue
-            case "$t" in
-              http*) url="$t" ;;
-              *) url="https://www.pixiv.net/artworks/$t" ;;
-            esac
+          while IFS= read -r url; do
+            [ -z "$url" ] && continue
             echo "→ $url"
             gallery-dl $ARGS -c cfg/config.json -D "$OUT_DIR" "$url" || echo "（该目标失败，继续）"
-          done
+          done <<< "$PIXIV_URLS"
           echo "---- 结果 ----"
-          find "$OUT_DIR" -type f | head -50
+          find "$OUT_DIR" -type f | head -60
 
       - name: 压缩
         id: compress
