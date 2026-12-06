@@ -74,6 +74,8 @@ jobs:
                   domain = client.get_html_domain()
               except Exception:  # noqa: BLE001
                   domain = "https://18comic.vip"
+              if domain and not domain.startswith("http"):
+                  domain = "https://" + domain.strip("/")
               print("html domain:", domain)
               album_url = "%s/album/%s/" % (domain, album_id)
               req = urllib.request.Request(album_url, headers={"User-Agent": "Mozilla/5.0"})
