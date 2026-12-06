@@ -75,7 +75,7 @@ jobs:
           ARGS=""
           if [ -f cfg/cookies.txt ]; then ARGS="--cookies cfg/cookies.txt"; fi
           if [ -n "$PIXIV_REFRESH_TOKEN" ]; then
-            ARGS="$ARGS -o pixiv.refresh-token=$PIXIV_REFRESH_TOKEN"
+            ARGS="$ARGS -o extractor.pixiv.refresh-token=$PIXIV_REFRESH_TOKEN"
             echo "使用 refresh_token 登录"
           fi
           IFS=',' read -ra ARR <<< "$PIXIV_TARGETS"
